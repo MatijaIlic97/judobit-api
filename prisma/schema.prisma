@@ -1,0 +1,242 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            Int       @id @default(autoincrement())
+  email         String    @unique
+  password      String
+  firstName     String
+  lastName      String
+  role          Role      @default(MEMBER)
+  location      Location  
+  emailVerified Boolean   @default(false)
+  image         String?
+  refreshToken          String?
+  refreshTokenExpiresAt DateTime?
+  tokenVersion          Int       @default(0)
+  // one-time invite for setting the first password; only a SHA-256 hash of
+  // the token is stored, the plain token is handed to the admin once
+  setupTokenHash        String?   @unique
+  setupTokenExpiresAt   DateTime?
+  children      Member[]  @relation("ParentChildren")
+  memberProfile Member?   @relation("MemberAccount")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("user")
+}
+
+model CashRegister {
+  id       Int       @id @default(autoincrement())
+  location Location  @unique
+  balance  Int       @default(0)
+  payments Payment[]
+  expenses Expense[]
+  revenues Revenue[]
+}
+
+model Expense {
+  id             Int          @id @default(autoincrement())
+  date           DateTime     @default(now())
+  value          Int
+  description    String
+  cashRegister   CashRegister @relation(fields: [cashRegisterId], references: [id])
+  cashRegisterId Int
+  // audit trail: the staff member who recorded it (plain id, no relation)
+  createdById    Int?
+}
+
+model Revenue {
+  id             Int          @id @default(autoincrement())
+  date           DateTime     @default(now())
+  value          Int
+  description    String
+  cashRegister   CashRegister @relation(fields: [cashRegisterId], references: [id])
+  cashRegisterId Int
+  // audit trail: the staff member who recorded it (plain id, no relation)
+  createdById    Int?
+}
+
+model Payment {
+  id      Int       @id @default(autoincrement())
+  date    DateTime  @default(now())
+  value   Int
+  location Location 
+  members Member[]
+  cashRegister   CashRegister @relation(fields: [cashRegisterId], references: [id])
+  cashRegisterId Int
+  // audit trail: who recorded it, and who deleted it. A deleted payment is
+  // kept (hidden from every list) so deletions can always be traced. Plain ids,
+  // no relation: the trail survives even if the staff account is removed.
+  createdById    Int?
+  deletedAt      DateTime?
+  deletedById    Int?
+  // each member's lastPayment before this payment ({ "<memberId>": ISO date }),
+  // so deleting the payment can put it back exactly
+  previousLastPayments Json?
+}
+
+model Promotion {
+  id            Int               @id @default(autoincrement())
+  date          DateTime          @default(now())
+  location      Location          
+  // null while the promotion is still a preliminary list of candidates; set
+  // when it is applied and the members' belts actually change
+  promotedAt    DateTime?
+  entries       PromotionEntry[]
+}
+
+model PromotionEntry {
+  id          Int       @id @default(autoincrement())
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  promotionId Int
+  member      Member    @relation(fields: [memberId], references: [id])
+  memberId    Int
+  fromBelt    Belt
+  toBelt      Belt
+}
+
+
+
+model Member {
+  id                   Int        @id @default(autoincrement())
+  firstName            String
+  lastName             String
+  dob                  DateTime
+  startDate            DateTime
+  belt                 Belt
+  weight               Int        
+  lastPromotion        DateTime
+  phoneNumber          String
+  location             Location
+  parentName           String
+  parentPhoneNumber    String
+  lastPayment          DateTime
+  trainings            Training[]
+  payments             Payment[]
+  picture              String
+  lastMedicalCheck     DateTime
+  lastRegistrationDate DateTime
+  group                Group
+  gender               Gender
+  promotionEntries     PromotionEntry[]
+  competitionEntries   CompetitionParticipant[]
+  matches              Match[]
+  seasonPoints         MemberSeasonPoints[]
+  parent               User?      @relation("ParentChildren", fields: [parentId], references: [id])
+  parentId             Int?
+  account              User?      @relation("MemberAccount", fields: [userId], references: [id])
+  userId               Int?       @unique
+}
+
+// One row per member per year — the points history / season standings.
+model MemberSeasonPoints {
+  id       Int    @id @default(autoincrement())
+  member   Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  memberId Int
+  year     Int
+  points   Int    @default(0)
+
+  @@unique([memberId, year])
+}
+
+model Competition {
+  id           Int                      @id @default(autoincrement())
+  name         String
+  date         DateTime                 @default(now())
+  location     String?
+  participants CompetitionParticipant[]
+  matches      Match[]
+}
+
+// One row per member who took part in a competition, carrying the weight
+// category they competed in (shared across all of that member's matches).
+model CompetitionParticipant {
+  id            Int         @id @default(autoincrement())
+  competition   Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  competitionId Int
+  member        Member      @relation(fields: [memberId], references: [id])
+  memberId      Int
+  category      String
+  // points this member earned at this competition (participation + win bonuses)
+  points        Int         @default(0)
+
+  @@unique([competitionId, memberId])
+}
+
+model Match {
+  id            Int         @id @default(autoincrement())
+  competition   Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  competitionId Int
+  member        Member      @relation(fields: [memberId], references: [id])
+  memberId      Int
+  won           Boolean     @default(false)
+  opponent      String?
+}
+
+model Training {
+  id          Int      @id @default(autoincrement())
+  location    Location
+  group       Group
+  date        DateTime
+  members     Member[]
+  description String
+  createdAt   DateTime @default(now())
+  // secret in the training's QR link; check-in requires it, so knowing the
+  // (sequential) training id isn't enough. Null for trainings created before.
+  checkinCode String?
+}
+
+enum Role {
+  MEMBER
+  PARENT
+  TRAINER
+  HEAD_TRAINER
+  ADMIN
+}
+
+enum Location {
+  NORTH_DOJO
+  SOUTH_DOJO
+  WEST_DOJO
+  SCHOOL_GYM
+}
+
+enum Gender {
+  M
+  F
+}
+
+enum Belt {
+  NO_BELT
+  WHITE
+  WHITE_YELLOW
+  YELLOW
+  YELLOW_ORANGE
+  ORANGE
+  ORANGE_GREEN
+  GREEN
+  GREEN_BLUE
+  BLUE
+  BROWN
+  BLACK
+}
+
+enum Group {
+  JUDOCULJAK
+  JUDO1
+  JUDO2
+  JUDO3
+}
