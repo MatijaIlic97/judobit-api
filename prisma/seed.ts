@@ -1,9 +1,16 @@
 // prisma/seed.ts
-// Creates the first ADMIN account, so a fresh database has someone who can log
-// in. Every later account is created by an admin through the invite flow.
+// Creates a cash register for every location (payments, expenses and revenues
+// need one), and the first ADMIN account, so a fresh database has someone who
+// can log in. Every later account is created by an admin through the invite
+// flow.
 //
 //   npm run seed -- --email admin@example.com --first-name Ana \
 //     --last-name Admin --location <LOCATION>
+//
+// Without the admin flags it only creates the missing cash registers — for a
+// database that already has an admin, or after adding a Location value:
+//
+//   npm run seed
 //
 // The password is asked for in the terminal (hidden), or read from
 // SEED_ADMIN_PASSWORD where there is no terminal (e.g. a deploy shell).
@@ -27,7 +34,8 @@ type AdminArgs = {
   location: Location;
 };
 
-function readArgs(): AdminArgs {
+/** The admin to create, or null when no admin flags were given. */
+function readArgs(): AdminArgs | null {
   let values: Record<string, string | undefined>;
   try {
     ({ values } = parseArgs({
@@ -43,12 +51,15 @@ function readArgs(): AdminArgs {
   }
 
   const required = ['email', 'first-name', 'last-name', 'location'];
+  // no admin flags at all: only the cash registers
+  if (required.every((name) => values[name] === undefined)) return null;
+
   const missing = required.filter((name) => !values[name]?.trim());
   if (missing.length)
     throw new SeedError(
       `Missing ${missing.map((name) => `--${name}`).join(', ')}.\n` +
-        '  Usage: npm run seed -- --email <email> --first-name <name> ' +
-        '--last-name <name> --location <location>',
+        '  Usage: npm run seed [-- --email <email> --first-name <name> ' +
+        '--last-name <name> --location <location>]',
     );
 
   const email = values.email!.trim();
@@ -116,6 +127,32 @@ async function askPassword(email: string) {
   return password;
 }
 
+/**
+ * One register per Location. Creates only the missing ones, so existing
+ * registers keep their balance and running this again changes nothing.
+ */
+async function ensureCashRegisters(prisma: PrismaService) {
+  const locations = Object.values(Location);
+  const existing = await prisma.cashRegister.findMany({
+    select: { location: true },
+  });
+  const have = new Set(existing.map((register) => register.location));
+  const missing = locations.filter((location) => !have.has(location));
+
+  if (!missing.length) {
+    console.log(
+      `✔ Cash registers already exist for all ${locations.length} locations`,
+    );
+    return;
+  }
+
+  await prisma.cashRegister.createMany({
+    data: missing.map((location) => ({ location })),
+    skipDuplicates: true,
+  });
+  console.log(`✔ Created cash registers: ${missing.join(', ')}`);
+}
+
 async function main() {
   // .env locally; on a server the variables are already in the environment
   try {
@@ -127,15 +164,20 @@ async function main() {
   // check everything that doesn't need the database first
   const args = readArgs();
   const envPassword = process.env.SEED_ADMIN_PASSWORD;
-  if (envPassword !== undefined) assertPasswordLength(envPassword);
-  else if (!process.stdin.isTTY)
-    throw new SeedError(
-      'No terminal to ask for the password in. Run this in an interactive ' +
-        'shell, or set SEED_ADMIN_PASSWORD.',
-    );
+  if (args) {
+    if (envPassword !== undefined) assertPasswordLength(envPassword);
+    else if (!process.stdin.isTTY)
+      throw new SeedError(
+        'No terminal to ask for the password in. Run this in an interactive ' +
+          'shell, or set SEED_ADMIN_PASSWORD.',
+      );
+  }
 
   const prisma = new PrismaService();
   try {
+    await ensureCashRegisters(prisma);
+    if (!args) return;
+
     // ✅ only ever the *first* admin: once one exists, accounts go through
     //    the invite flow, and running this twice can't create a duplicate
     const admin = await prisma.user.findFirst({

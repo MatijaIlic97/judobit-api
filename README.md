@@ -101,7 +101,7 @@ src/
 prisma/
   schema.prisma    data model
   migrations/      migration history
-  seed.ts          creates the first admin account
+  seed.ts          creates the cash registers and the first admin account
 ```
 
 ## Running locally
@@ -130,7 +130,7 @@ npx prisma migrate deploy
 npx prisma generate
 ```
 
-Create the first admin account:
+Create a cash register for each location and the first admin account:
 
 ```bash
 npm run seed -- --email admin@example.com --first-name Ana --last-name Admin --location <LOCATION>
@@ -139,9 +139,14 @@ npm run seed -- --email admin@example.com --first-name Ana --last-name Admin --l
 The script asks for the password twice, with hidden input and at least 8
 characters, and stores an argon2 hash. `--location` must be one of the
 `Location` values in `prisma/schema.prisma`; the script lists them if the
-value is wrong. The script only runs while no admin exists. After that, the
-admin creates further accounts through the invite flow. Where there's no
-terminal to type into, set `SEED_ADMIN_PASSWORD` instead.
+value is wrong. The script only creates an admin while none exists. After
+that, the admin creates further accounts through the invite flow. Where
+there's no terminal to type into, set `SEED_ADMIN_PASSWORD` instead.
+
+Payments, expenses and revenues need the location's cash register. Run
+`npm run seed` without flags to create only the missing registers, for a
+database that already has an admin or after adding a `Location` value.
+Existing registers and their balances are left as they are.
 
 Start the API:
 
